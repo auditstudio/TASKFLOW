@@ -1,0 +1,6 @@
+{
+  "name": "TaskFlow",
+  "description": "TaskFlow - Modern Personal Task Management Application with clean productivity UI, analytics, custom onboarding, categories, calendar view, voice task adding, and Gemini AI suggestions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
