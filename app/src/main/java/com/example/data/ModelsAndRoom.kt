@@ -48,7 +48,7 @@ data class NotificationEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
     val userId: Int,
     val message: String,
-    val status: Int, // 0 = Unread, 1 = Read
+    val status: Int = 0, // 0 = Unread, 1 = Read
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -82,6 +82,12 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE id = :id LIMIT 1")
     suspend fun getTaskById(id: Int): TaskEntity?
 
+    @Query("SELECT * FROM tasks WHERE status = 0")
+    suspend fun getAllPendingTasks(): List<TaskEntity>
+
+    @Query("UPDATE tasks SET status = :status WHERE id = :id")
+    suspend fun updateTaskStatus(id: Int, status: Int)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTask(task: TaskEntity): Long
 
@@ -90,6 +96,9 @@ interface TaskDao {
 
     @Query("DELETE FROM tasks WHERE id = :id")
     suspend fun deleteTaskById(id: Int)
+
+    @Query("DELETE FROM tasks WHERE userId = :userId")
+    suspend fun deleteAllTasksForUser(userId: Int)
 }
 
 @Dao
@@ -176,7 +185,7 @@ abstract class TaskFlowDatabase : RoomDatabase() {
                     TaskFlowDatabase::class.java,
                     "taskflow_database"
                 )
-                    .fallbackToDestructiveMigration()
+                    .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                 INSTANCE = instance
                 instance
@@ -206,6 +215,7 @@ class TaskFlowRepository(private val db: TaskFlowDatabase) {
     suspend fun insertTask(task: TaskEntity) = taskDao.insertTask(task)
     suspend fun updateTask(task: TaskEntity) = taskDao.updateTask(task)
     suspend fun deleteTask(id: Int) = taskDao.deleteTaskById(id)
+    suspend fun deleteAllTasks(userId: Int) = taskDao.deleteAllTasksForUser(userId)
 
     fun getNotifications(userId: Int): Flow<List<NotificationEntity>> = notificationDao.getNotificationsForUser(userId)
     suspend fun insertNotification(notification: NotificationEntity) = notificationDao.insertNotification(notification)

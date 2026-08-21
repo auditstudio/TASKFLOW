@@ -13,6 +13,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -88,7 +90,7 @@ fun AdvertiserDashboardScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(imageVector = Icons.Filled.ArrowBack, contentDescription = "Back", tint = BluePrimary)
+                    Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = BluePrimary)
                 }
                 Text(
                     text = "Advertiser Center",
@@ -365,7 +367,7 @@ fun AdvertiserDashboardScreen(
                             }
                         }
 
-                        Divider(modifier = Modifier.padding(vertical = 12.dp))
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
 
                         // Selected Gateway Selector
                         Row(
@@ -609,7 +611,7 @@ fun BusinessAdCampaignRow(campaign: AdCampaignEntity) {
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            Divider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.05f))
+            HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.05f))
 
             Spacer(modifier = Modifier.height(8.dp))
 
@@ -664,7 +666,7 @@ fun AdminPanelScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(imageVector = Icons.Filled.ArrowBack, contentDescription = "Back", tint = BluePrimary)
+                    Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = BluePrimary)
                 }
                 Text(
                     text = "System Admin Center",
@@ -986,7 +988,7 @@ fun SponsoredCardInTaskList(
                 ) {
                     Text("Learn More", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.width(4.dp))
-                    Icon(Icons.Filled.ArrowForward, null, tint = Color.White, modifier = Modifier.size(12.dp))
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = Color.White, modifier = Modifier.size(12.dp))
                 }
             }
         }

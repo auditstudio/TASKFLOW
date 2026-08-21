@@ -1,11 +1,18 @@
 package com.example
 
+import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,6 +21,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -25,28 +33,57 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.*
 import androidx.navigation.navArgument
 import com.example.ui.AdManager
+import com.example.ui.DateTimeUtils
 import com.example.ui.TaskFlowViewModel
 import com.example.ui.screens.*
 import com.example.ui.theme.*
 
 class MainActivity : ComponentActivity() {
+    private var pendingTaskId = mutableStateOf<Int?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        AdManager.initialize(this) // Initialize AdMob SDK and pre-load ads
+        AdManager.initialize(this) // Initialize AdMob SDK
+        handleIntent(intent)
+
         setContent {
             val viewModel: TaskFlowViewModel = viewModel()
             val isDarkTheme by viewModel.isDarkMode.collectAsState()
 
+            val targetId by pendingTaskId
+            LaunchedEffect(targetId) {
+                targetId?.let { id ->
+                    if (id > 0) {
+                        viewModel.loadTaskForAlert(id)
+                        pendingTaskId.value = null
+                    }
+                }
+            }
+
             MyApplicationTheme(darkTheme = isDarkTheme) {
                 TaskFlowNavigationEngine(viewModel = viewModel)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        val taskId = intent?.getIntExtra("EXTRA_TARGET_TASK_ID", -1) ?: -1
+        if (taskId > 0) {
+            pendingTaskId.value = taskId
         }
     }
 }
@@ -56,14 +93,31 @@ fun TaskFlowNavigationEngine(viewModel: TaskFlowViewModel) {
     val navController = rememberNavController()
     val activity = (LocalContext.current as? Activity)
 
+    val context = LocalContext.current
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val isGranted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!isGranted) {
+                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
     // Popup modal states
     var showExitDialog by remember { mutableStateOf(false) }
-    var showLogoutDialog by remember { mutableStateOf(false) }
 
     val activeAlarmTask by viewModel.activeAlarmTask.collectAsState()
 
     if (activeAlarmTask != null) {
         val task = activeAlarmTask!!
+        val formattedTime = DateTimeUtils.formatTimeToAmPm(task.reminderTime)
         AlertDialog(
             onDismissRequest = {
                 viewModel.stopAlarmSound()
@@ -96,19 +150,37 @@ fun TaskFlowNavigationEngine(viewModel: TaskFlowViewModel) {
                             color = BluePrimary
                         ),
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(bottom = 8.dp)
+                        modifier = Modifier.padding(bottom = 6.dp)
                     )
+
+                    // Time display with AM / PM
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(BluePrimary.copy(alpha = 0.12f))
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Time: $formattedTime • ${task.dueDate}",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = BluePrimary
+                        )
+                    }
+
                     if (task.description.isNotBlank()) {
                         Text(
                             text = task.description,
                             style = MaterialTheme.typography.bodyMedium,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(bottom = 16.dp)
+                            modifier = Modifier.padding(top = 10.dp, bottom = 12.dp)
                         )
+                    } else {
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
                     
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
                         SuggestionChip(
@@ -129,22 +201,15 @@ fun TaskFlowNavigationEngine(viewModel: TaskFlowViewModel) {
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Column(
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.padding(10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text(
-                                text = "Settings applied for this schedule:",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
-                                ),
-                                modifier = Modifier.padding(bottom = 4.dp)
-                            )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center
                             ) {
                                 Icon(
-                                    imageVector = if (task.alertSilence) Icons.Filled.VolumeMute else Icons.Filled.MusicNote,
+                                    imageVector = if (task.alertSilence) Icons.AutoMirrored.Filled.VolumeMute else Icons.Filled.MusicNote,
                                     contentDescription = "Tone",
                                     tint = BluePrimary,
                                     modifier = Modifier.size(16.dp)
@@ -174,28 +239,54 @@ fun TaskFlowNavigationEngine(viewModel: TaskFlowViewModel) {
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.stopAlarmSound()
-                        viewModel.activeAlarmTask.value = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = BluePrimary),
-                    shape = RoundedCornerShape(12.dp)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Dismiss Event", fontWeight = FontWeight.Bold)
+                    // Attend Task (Move to Overdue)
+                    Button(
+                        onClick = {
+                            viewModel.attendTask(task)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = OverdueRed),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.Schedule, contentDescription = "Attend", modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Attend (Move to Overdue)", fontWeight = FontWeight.Bold)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                viewModel.toggleTaskCompletion(task)
+                                viewModel.stopAlarmSound()
+                                viewModel.activeAlarmTask.value = null
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = CompleteGreen),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Complete", fontWeight = FontWeight.Bold)
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.snoozeTask(task, 10)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Snooze (10m)")
+                        }
+                    }
                 }
             },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.stopAlarmSound()
-                        viewModel.activeAlarmTask.value = null
-                        viewModel.addNotification("Quiet/Snoozed event reminder: \"${task.title}\"")
-                    }
-                ) {
-                    Text("Snooze / Quiet", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                }
-            }
+            dismissButton = {}
         )
     }
 
@@ -264,7 +355,7 @@ fun TaskFlowNavigationEngine(viewModel: TaskFlowViewModel) {
                                 restoreState = true
                             }
                         },
-                        icon = { Icon(Icons.Filled.List, "Tasks") },
+                        icon = { Icon(Icons.AutoMirrored.Filled.List, "Tasks") },
                         label = { Text("Tasks") },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = BluePrimary,
@@ -379,7 +470,7 @@ fun TaskFlowNavigationEngine(viewModel: TaskFlowViewModel) {
                 ChoosePlanScreen(
                     viewModel = viewModel,
                     onContinueFree = {
-                        navController.navigate("login") {
+                        navController.navigate("dashboard") {
                             popUpTo("onboarding1") { inclusive = true }
                         }
                     },
@@ -395,50 +486,10 @@ fun TaskFlowNavigationEngine(viewModel: TaskFlowViewModel) {
                     viewModel = viewModel,
                     onBack = { navController.popBackStack() },
                     onSuccessUnlock = {
-                        val isLoggedIn = viewModel.currentUser.value != null
-                        if (isLoggedIn) {
-                            navController.navigate("dashboard") {
-                                popUpTo("profile") { inclusive = false }
-                            }
-                        } else {
-                            navController.navigate("login") {
-                                popUpTo("onboarding1") { inclusive = true }
-                            }
-                        }
-                    }
-                )
-            }
-
-            // Authentication workflows
-            composable("login") {
-                LoginScreen(
-                    viewModel = viewModel,
-                    onNavigateRegister = { navController.navigate("signup") },
-                    onNavigateForgot = { navController.navigate("forgot_password") },
-                    onLoginSuccess = {
                         navController.navigate("dashboard") {
-                            popUpTo("login") { inclusive = true }
+                            popUpTo(0) { inclusive = false }
                         }
                     }
-                )
-            }
-
-            composable("signup") {
-                SignUpScreen(
-                    viewModel = viewModel,
-                    onNavigateLogin = { navController.navigate("login") },
-                    onRegisterSuccess = {
-                        navController.navigate("dashboard") {
-                            popUpTo("signup") { inclusive = true }
-                        }
-                    }
-                )
-            }
-
-            composable("forgot_password") {
-                ForgotPasswordScreen(
-                    viewModel = viewModel,
-                    onNavigateBack = { navController.navigate("login") { popUpTo("forgot_password") { inclusive = true } } }
                 )
             }
 
@@ -477,8 +528,7 @@ fun TaskFlowNavigationEngine(viewModel: TaskFlowViewModel) {
                     onNavigateSettings = { navController.navigate("settings") },
                     onNavigatePremium = { navController.navigate("premium_checkout") },
                     onNavigateAdvertiser = { navController.navigate("advertiser_dashboard") },
-                    onNavigateAdmin = { navController.navigate("admin_panel") },
-                    onLogoutClick = { showLogoutDialog = true }
+                    onNavigateAdmin = { navController.navigate("admin_panel") }
                 )
             }
 
@@ -577,34 +627,6 @@ fun TaskFlowNavigationEngine(viewModel: TaskFlowViewModel) {
             dismissButton = {
                 TextButton(onClick = { showExitDialog = false }) {
                     Text("No")
-                }
-            }
-        )
-    }
-
-    // Logout confirmation prompt Dialog (Fulfills logout requirement)
-    if (showLogoutDialog) {
-        AlertDialog(
-            onDismissRequest = { showLogoutDialog = false },
-            title = { Text("Logout") },
-            text = { Text("Are you sure you want to logout?") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.logout()
-                        showLogoutDialog = false
-                        navController.navigate("login") {
-                            popUpTo(0) { inclusive = true }
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = OverdueRed)
-                ) {
-                    Text("Logout", color = Color.White)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showLogoutDialog = false }) {
-                    Text("Cancel")
                 }
             }
         )

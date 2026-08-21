@@ -23,6 +23,7 @@ import com.example.data.TaskEntity
 import com.example.data.TaskFlowDatabase
 import com.example.data.TaskFlowRepository
 import com.example.data.UserEntity
+import com.example.receiver.AlarmScheduler
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -46,14 +47,37 @@ class TaskFlowViewModel(application: Application) : AndroidViewModel(application
         _isPremium.value = prefs.getBoolean("is_premium", false)
 
         viewModelScope.launch {
-            val loggedInUserId = prefs.getInt("logged_in_user_id", -1)
-            if (loggedInUserId != -1) {
-                val user = repository.getUserById(loggedInUserId)
-                if (user != null) {
-                    _currentUser.value = user
-                    observeUserData(user.id)
+            var user = repository.getUserById(1)
+            if (user == null) {
+                val defaultUser = UserEntity(
+                    id = 1,
+                    fullname = "Alex Johnson",
+                    email = "alex@taskflow.app",
+                    password = "",
+                    profilePhoto = "avatar_1"
+                )
+                repository.insertUser(defaultUser)
+                user = defaultUser
+            }
+            _currentUser.value = user
+            observeUserData(user.id)
+
+            // Clean up any previously auto-seeded template tasks so the user starts with a completely clean list
+            val existingTasks = repository.getTasksOnce(user.id)
+            val sampleTitles = setOf(
+                "Complete Product Design Review",
+                "Gym & Cardio Session",
+                "Buy Weekly Groceries"
+            )
+            for (task in existingTasks) {
+                if (sampleTitles.contains(task.title)) {
+                    AlarmScheduler.cancelTaskReminder(application, task.id)
+                    repository.deleteTask(task.id)
                 }
             }
+
+            // Ensure all remaining user offline alarms are scheduled with system AlarmManager
+            AlarmScheduler.rescheduleAllPendingTasks(application)
         }
 
         startEventScheduler()
@@ -202,120 +226,10 @@ class TaskFlowViewModel(application: Application) : AndroidViewModel(application
     fun toggleDailySummary(enabled: Boolean) { _dailySummaryEnabled.value = enabled }
 
     // ==========================================
-    // 2. Authentication States & Operations
+    // 2. User Profile States & Operations
     // ==========================================
     private val _currentUser = MutableStateFlow<UserEntity?>(null)
     val currentUser: StateFlow<UserEntity?> = _currentUser.asStateFlow()
-
-    private val _authStateError = MutableStateFlow<String?>(null)
-    val authStateError: StateFlow<String?> = _authStateError.asStateFlow()
-
-    private val _authSuccessMessage = MutableStateFlow<String?>(null)
-    val authSuccessMessage: StateFlow<String?> = _authSuccessMessage.asStateFlow()
-
-    fun clearAuthMessages() {
-        _authStateError.value = null
-        _authSuccessMessage.value = null
-    }
-
-    fun login(email: String, password: String, onSuccess: () -> Unit) {
-        viewModelScope.launch {
-            clearAuthMessages()
-            if (email.isBlank() || password.isBlank()) {
-                _authStateError.value = "Please fill in all fields."
-                return@launch
-            }
-            val user = repository.getUserByEmail(email.trim())
-            if (user == null) {
-                _authStateError.value = "Google Account or User not found."
-            } else if (user.password != password) {
-                _authStateError.value = "Invalid password. Try again."
-            } else {
-                _currentUser.value = user
-                prefs.edit().putInt("logged_in_user_id", user.id).apply()
-                // Load user data
-                observeUserData(user.id)
-                onSuccess()
-            }
-        }
-    }
-
-    fun register(fullname: String, email: String, password: String, confirmPass: String, onSuccess: () -> Unit) {
-        viewModelScope.launch {
-            clearAuthMessages()
-            if (fullname.isBlank() || email.isBlank() || password.isBlank() || confirmPass.isBlank()) {
-                _authStateError.value = "All fields are required."
-                return@launch
-            }
-            if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()) {
-                _authStateError.value = "Invalid email format."
-                return@launch
-            }
-            if (password.length < 8) {
-                _authStateError.value = "Password must be at least 8 characters long."
-                return@launch
-            }
-            if (password != confirmPass) {
-                _authStateError.value = "Passwords do not match."
-                return@launch
-            }
-
-            val existing = repository.getUserByEmail(email.trim())
-            if (existing != null) {
-                _authStateError.value = "An account with this email already exists."
-                return@launch
-            }
-
-            val newUser = UserEntity(
-                fullname = fullname.trim(),
-                email = email.trim().lowercase(),
-                password = password
-            )
-            val newId = repository.insertUser(newUser)
-            val createdUser = newUser.copy(id = newId.toInt())
-            _currentUser.value = createdUser
-            prefs.edit().putInt("logged_in_user_id", createdUser.id).apply()
-            observeUserData(createdUser.id)
-            addNotification("Welcome to TaskFlow, ${fullname.trim()}! Start by adding your first task.")
-            onSuccess()
-        }
-    }
-
-    fun resetPassword(email: String) {
-        viewModelScope.launch {
-            clearAuthMessages()
-            if (email.isBlank()) {
-                _authStateError.value = "Please enter your email."
-                return@launch
-            }
-            val existing = repository.getUserByEmail(email.trim())
-            if (existing == null) {
-                _authStateError.value = "Email address not found."
-            } else {
-                _authSuccessMessage.value = "Password reset link sent successfully to ${email.trim()}!"
-            }
-        }
-    }
-
-    fun changePassword(oldPass: String, newPass: String): Boolean {
-        val current = _currentUser.value ?: return false
-        if (current.password != oldPass) {
-            _authStateError.value = "Incorrect old password."
-            return false
-        }
-        if (newPass.length < 8) {
-            _authStateError.value = "New password must be at least 8 characters."
-            return false
-        }
-        viewModelScope.launch {
-            val updated = current.copy(password = newPass)
-            repository.updateUser(updated)
-            _currentUser.value = updated
-            _authSuccessMessage.value = "Password changed successfully."
-            addNotification("Your account password has been updated.")
-        }
-        return true
-    }
 
     fun updateProfile(fullname: String, email: String, profilePhoto: String) {
         val current = _currentUser.value ?: return
@@ -325,14 +239,6 @@ class TaskFlowViewModel(application: Application) : AndroidViewModel(application
             _currentUser.value = updated
             addNotification("Your profile information has been updated.")
         }
-    }
-
-    fun logout() {
-        _currentUser.value = null
-        _tasks.value = emptyList()
-        _notifications.value = emptyList()
-        clearSearchAndFilters()
-        prefs.edit().remove("logged_in_user_id").apply()
     }
 
     // ==========================================
@@ -374,21 +280,25 @@ class TaskFlowViewModel(application: Application) : AndroidViewModel(application
     ) {
         val user = _currentUser.value ?: return
         viewModelScope.launch {
+            val cleanDueDate = DateTimeUtils.formatDateToStandard(dueDate)
+            val cleanTime = DateTimeUtils.formatTimeToAmPm(reminderTime)
             val task = TaskEntity(
                 userId = user.id,
                 title = title.trim(),
                 description = description.trim(),
                 category = category,
                 priority = priority,
-                dueDate = dueDate,
-                reminderTime = reminderTime,
+                dueDate = cleanDueDate,
+                reminderTime = cleanTime,
                 status = 0,
                 alertTone = alertTone,
                 alertVibrate = alertVibrate,
                 alertSilence = alertSilence
             )
-            repository.insertTask(task)
-            addNotification("New Task Created: \"${title.trim()}\". Due on $dueDate.")
+            val newId = repository.insertTask(task)
+            val createdTask = task.copy(id = newId.toInt())
+            AlarmScheduler.scheduleTaskReminder(getApplication(), createdTask)
+            addNotification("New Task Created: \"${title.trim()}\". Due on $cleanDueDate at $cleanTime.")
         }
     }
 
@@ -396,9 +306,31 @@ class TaskFlowViewModel(application: Application) : AndroidViewModel(application
         return repository.getTaskById(taskId)
     }
 
+    fun loadTaskForAlert(taskId: Int) {
+        viewModelScope.launch {
+            val task = repository.getTaskById(taskId)
+            if (task != null) {
+                activeAlarmTask.value = task
+                if (!task.alertSilence) {
+                    playAlarmSound(task.alertTone)
+                }
+                if (task.alertVibrate) {
+                    triggerVibration()
+                }
+            }
+        }
+    }
+
     fun updateTask(task: TaskEntity) {
         viewModelScope.launch {
-            repository.updateTask(task)
+            val cleanDueDate = DateTimeUtils.formatDateToStandard(task.dueDate)
+            val cleanTime = DateTimeUtils.formatTimeToAmPm(task.reminderTime)
+            val updated = task.copy(dueDate = cleanDueDate, reminderTime = cleanTime)
+            repository.updateTask(updated)
+            // Reschedule system alarm for offline reminder
+            AlarmScheduler.scheduleTaskReminder(getApplication(), updated)
+            // Allow re-trigger if reminder changed to future
+            triggeredTaskIds.remove(task.id)
         }
     }
 
@@ -406,9 +338,24 @@ class TaskFlowViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val task = repository.getTaskById(taskId)
             repository.deleteTask(taskId)
+            AlarmScheduler.cancelTaskReminder(getApplication(), taskId)
+            triggeredTaskIds.remove(taskId)
             task?.let {
                 addNotification("Deleted Task: \"${it.title}\".")
             }
+        }
+    }
+
+    fun clearAllTasks() {
+        val user = _currentUser.value ?: return
+        viewModelScope.launch {
+            val tasks = repository.getTasksOnce(user.id)
+            for (task in tasks) {
+                AlarmScheduler.cancelTaskReminder(getApplication(), task.id)
+            }
+            repository.deleteAllTasks(user.id)
+            triggeredTaskIds.clear()
+            addNotification("Cleared all tasks from your list.")
         }
     }
 
@@ -418,10 +365,40 @@ class TaskFlowViewModel(application: Application) : AndroidViewModel(application
             val updated = task.copy(status = nextStatus)
             repository.updateTask(updated)
             if (nextStatus == 1) {
+                AlarmScheduler.cancelTaskReminder(getApplication(), task.id)
                 addNotification("Completed: \"${task.title}\"! Great job.")
             } else {
+                AlarmScheduler.scheduleTaskReminder(getApplication(), updated)
                 addNotification("Restored: \"${task.title}\" is back on your list.")
             }
+        }
+    }
+
+    fun attendTask(task: TaskEntity) {
+        viewModelScope.launch {
+            stopAlarmSound()
+            activeAlarmTask.value = null
+            AlarmScheduler.cancelTaskReminder(getApplication(), task.id)
+            val updated = task.copy(status = 2) // 2 = Attended / Overdue
+            repository.updateTask(updated)
+            addNotification("Attended event: \"${task.title}\". Moved to Overdue / Attended.")
+        }
+    }
+
+    fun snoozeTask(task: TaskEntity, minutes: Int = 10) {
+        viewModelScope.launch {
+            stopAlarmSound()
+            activeAlarmTask.value = null
+            val cal = Calendar.getInstance().apply {
+                add(Calendar.MINUTE, minutes)
+            }
+            val newDueDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+            val newTimeStr = SimpleDateFormat("hh:mm a", Locale.US).format(cal.time)
+            val updated = task.copy(dueDate = newDueDate, reminderTime = newTimeStr, status = 0)
+            repository.updateTask(updated)
+            AlarmScheduler.scheduleTaskReminder(getApplication(), updated)
+            triggeredTaskIds.remove(task.id)
+            addNotification("Snoozed \"${task.title}\" for $minutes mins (until $newTimeStr).")
         }
     }
 
@@ -465,24 +442,37 @@ class TaskFlowViewModel(application: Application) : AndroidViewModel(application
     private val _filterPriority = MutableStateFlow("All")
     val filterPriority: StateFlow<String> = _filterPriority.asStateFlow()
 
+    private val _filterStatus = MutableStateFlow("All") // "All", "Pending", "Overdue", "Completed"
+    val filterStatus: StateFlow<String> = _filterStatus.asStateFlow()
+
     private val _sortBy = MutableStateFlow("Date") // "Date" or "Priority"
     val sortBy: StateFlow<String> = _sortBy.asStateFlow()
 
     fun updateSearchQuery(query: String) { _searchQuery.value = query }
     fun setFilterCategory(category: String) { _filterCategory.value = category }
     fun setFilterPriority(priority: String) { _filterPriority.value = priority }
+    fun setFilterStatus(status: String) { _filterStatus.value = status }
     fun setSortBy(sort: String) { _sortBy.value = sort }
 
     fun clearSearchAndFilters() {
         _searchQuery.value = ""
         _filterCategory.value = "All"
         _filterPriority.value = "All"
+        _filterStatus.value = "All"
         _sortBy.value = "Date"
     }
 
-    val filteredTasks: Flow<List<TaskEntity>> = combine(
-        _tasks, _searchQuery, _filterCategory, _filterPriority, _sortBy
-    ) { tasks, query, cat, priority, sort ->
+    @Suppress("UNCHECKED_CAST")
+    val filteredTasks: StateFlow<List<TaskEntity>> = combine(
+        listOf(_tasks, _searchQuery, _filterCategory, _filterPriority, _filterStatus, _sortBy)
+    ) { args ->
+        val tasks = args[0] as List<TaskEntity>
+        val query = args[1] as String
+        val cat = args[2] as String
+        val priority = args[3] as String
+        val statusFilter = args[4] as String
+        val sort = args[5] as String
+
         var list = tasks.filter { task ->
             task.title.contains(query, ignoreCase = true) ||
             task.description.contains(query, ignoreCase = true)
@@ -493,8 +483,18 @@ class TaskFlowViewModel(application: Application) : AndroidViewModel(application
         if (priority != "All") {
             list = list.filter { it.priority.equals(priority, ignoreCase = true) }
         }
+        if (statusFilter != "All") {
+            list = when (statusFilter) {
+                "Pending" -> list.filter { it.status == 0 && !isTaskOverdue(it) }
+                "Overdue" -> list.filter { isTaskOverdue(it) }
+                "Completed" -> list.filter { it.status == 1 }
+                else -> list
+            }
+        }
         if (sort == "Date") {
-            list = list.sortedBy { it.dueDate }
+            list = list.sortedBy { task ->
+                DateTimeUtils.parseTaskDateTime(task.dueDate, task.reminderTime) ?: Long.MAX_VALUE
+            }
         } else if (sort == "Priority") {
             list = list.sortedBy {
                 when (it.priority.lowercase()) {
@@ -540,30 +540,8 @@ class TaskFlowViewModel(application: Application) : AndroidViewModel(application
     // Check if task is overdue
     fun isTaskOverdue(task: TaskEntity): Boolean {
         if (task.status == 1) return false
-        val taskDateStr = task.dueDate.trim()
-        if (taskDateStr.isEmpty()) return false
-        return try {
-            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-            val date = sdf.parse(taskDateStr) ?: return false
-            
-            // Compare calendar dates (midnight)
-            val todayCal = Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, 0)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }
-            val taskCal = Calendar.getInstance().apply {
-                time = date
-                set(Calendar.HOUR_OF_DAY, 0)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }
-            taskCal.before(todayCal)
-        } catch (e: Exception) {
-            false
-        }
+        if (task.status == 2) return true
+        return DateTimeUtils.isDateTimePast(task.dueDate, task.reminderTime)
     }
 
     // ==========================================
@@ -577,46 +555,44 @@ class TaskFlowViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             while (true) {
                 try {
-                    val currentFullDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-                    val currentTimeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-                    
-                    // Filter tasks that are pending, match the date & time, and haven't triggered yet
+                    val now = System.currentTimeMillis()
                     val tasksToCheck = _tasks.value
                     for (task in tasksToCheck) {
-                        if (task.status == 0 &&
-                            task.dueDate.trim() == currentFullDate &&
-                            task.reminderTime.trim() == currentTimeStr &&
-                            !triggeredTaskIds.contains(task.id)
-                        ) {
-                            triggeredTaskIds.add(task.id)
-                            
-                            // Trigger pop-up alert dialog state
-                            activeAlarmTask.value = task
-                            
-                            // Log in database notifications list
-                            addNotification("Reminder: \"${task.title}\" is starting now!")
-                            
-                            // Post a system status-bar notification
-                            showSystemNotification(
-                                "Event Schedule: ${task.title}",
-                                task.description.ifBlank { "Your scheduled event is starting now." }
-                            )
-                            
-                            // Play custom audio alarm
-                            if (!task.alertSilence) {
-                                playAlarmSound(task.alertTone)
-                            }
-                            
-                            // Run haptic haptics vibration
-                            if (task.alertVibrate) {
-                                triggerVibration()
+                        // Only trigger for pending tasks (status 0)
+                        if (task.status == 0 && !triggeredTaskIds.contains(task.id)) {
+                            val taskMillis = DateTimeUtils.parseTaskDateTime(task.dueDate, task.reminderTime)
+                            if (taskMillis != null && now >= taskMillis && (now - taskMillis) <= 24 * 60 * 60 * 1000L) {
+                                triggeredTaskIds.add(task.id)
+                                
+                                // Trigger pop-up alert dialog state
+                                activeAlarmTask.value = task
+                                
+                                val displayTime = DateTimeUtils.formatTimeToAmPm(task.reminderTime)
+                                // Log in database notifications list
+                                addNotification("Event Time Reminder: \"${task.title}\" is starting now ($displayTime)!")
+                                
+                                // Post a system status-bar notification
+                                showSystemNotification(
+                                    "Event Schedule: ${task.title}",
+                                    task.description.ifBlank { "Your scheduled event ($displayTime) is starting now." }
+                                )
+                                
+                                // Play custom audio alarm
+                                if (!task.alertSilence) {
+                                    playAlarmSound(task.alertTone)
+                                }
+                                
+                                // Run haptic haptics vibration
+                                if (task.alertVibrate) {
+                                    triggerVibration()
+                                }
                             }
                         }
                     }
                 } catch (e: Exception) {
                     e.printStackTrace()
                 }
-                delay(5000) // check every 5 seconds
+                delay(3000) // check every 3 seconds for timely alerts
             }
         }
     }
@@ -719,8 +695,8 @@ class TaskFlowViewModel(application: Application) : AndroidViewModel(application
     fun triggerInstantTestAlarm() {
         val user = _currentUser.value ?: return
         viewModelScope.launch {
-            val currentFullDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-            val currentTimeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+            val currentFullDate = DateTimeUtils.getTodayDateString()
+            val currentTimeStr = DateTimeUtils.getCurrentTimeAmPm()
             val testTask = TaskEntity(
                 userId = user.id,
                 title = "Live Test Alarm Event",

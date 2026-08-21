@@ -10,6 +10,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -39,14 +41,12 @@ fun ProfileScreen(
     onNavigateSettings: () -> Unit,
     onNavigatePremium: () -> Unit,
     onNavigateAdvertiser: () -> Unit,
-    onNavigateAdmin: () -> Unit,
-    onLogoutClick: () -> Unit
+    onNavigateAdmin: () -> Unit
 ) {
     val currentUser by viewModel.currentUser.collectAsState()
     val isDark by viewModel.isDarkMode.collectAsState()
 
     var showEditProfileDialog by remember { mutableStateOf(false) }
-    var showChangePassDialog by remember { mutableStateOf(false) }
 
     val scrollState = rememberScrollState()
 
@@ -243,11 +243,7 @@ fun ProfileScreen(
                     ProfileMenuItem(icon = Icons.Filled.Person, title = "Edit Profile Info") {
                         showEditProfileDialog = true
                     }
-                    Divider(color = MaterialTheme.colorScheme.surfaceVariant)
-                    ProfileMenuItem(icon = Icons.Filled.Lock, title = "Change Secret Password") {
-                        showChangePassDialog = true
-                    }
-                    Divider(color = MaterialTheme.colorScheme.surfaceVariant)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                     ProfileMenuItem(icon = Icons.Filled.Settings, title = "Preferences & Settings") {
                         onNavigateSettings()
                     }
@@ -298,7 +294,7 @@ fun ProfileScreen(
                     ProfileMenuItem(icon = Icons.Filled.Campaign, title = "Advertiser Hub (Sponsor Ads)") {
                         onNavigateAdvertiser()
                     }
-                    Divider(color = MaterialTheme.colorScheme.surfaceVariant)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                     ProfileMenuItem(icon = Icons.Filled.AdminPanelSettings, title = "System Admin Board (Review Ads)") {
                         onNavigateAdmin()
                     }
@@ -314,13 +310,9 @@ fun ProfileScreen(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column {
-                    ProfileMenuItem(icon = Icons.Filled.Help, title = "Help & Support") {}
-                    Divider(color = MaterialTheme.colorScheme.surfaceVariant)
+                    ProfileMenuItem(icon = Icons.AutoMirrored.Filled.Help, title = "Help & Support") {}
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                     ProfileMenuItem(icon = Icons.Filled.Security, title = "Privacy Policy") {}
-                    Divider(color = MaterialTheme.colorScheme.surfaceVariant)
-                    ProfileMenuItem(icon = Icons.Filled.Output, title = "Log Out Account", textColor = OverdueRed) {
-                        onLogoutClick()
-                    }
                 }
             }
 
@@ -366,56 +358,6 @@ fun ProfileScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showEditProfileDialog = false }) { Text("Cancel") }
-            }
-        )
-    }
-
-    // Change Password Dialogs
-    if (showChangePassDialog) {
-        var oldPass by remember { mutableStateOf("") }
-        var newPass by remember { mutableStateOf("") }
-        var passError by remember { mutableStateOf<String?>(null) }
-
-        AlertDialog(
-            onDismissRequest = { showChangePassDialog = false },
-            title = { Text("Change Password") },
-            text = {
-                Column {
-                    if (passError != null) {
-                        Text(passError ?: "", color = OverdueRed, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
-                    }
-                    OutlinedTextField(
-                        value = oldPass,
-                        onValueChange = { oldPass = it },
-                        label = { Text("Current Password") },
-                        singleLine = true,
-                        modifier = Modifier.padding(bottom = 12.dp)
-                    )
-                    OutlinedTextField(
-                        value = newPass,
-                        onValueChange = { newPass = it },
-                        label = { Text("New Password (min 8 chars)") },
-                        singleLine = true
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val ok = viewModel.changePassword(oldPass, newPass)
-                        if (ok) {
-                            showChangePassDialog = false
-                        } else {
-                            passError = "Invalid conditions. Ensure matching passwords and 8+ characters length."
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = BluePrimary)
-                ) {
-                    Text("Update", color = Color.White)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showChangePassDialog = false }) { Text("Cancel") }
             }
         )
     }
@@ -519,7 +461,7 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.Filled.ArrowBack, "back", tint = BluePrimary)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "back", tint = BluePrimary)
                 }
                 Text("Settings Preferences", fontWeight = FontWeight.Bold, fontSize = 18.sp)
             }
@@ -604,7 +546,7 @@ fun SettingsScreen(
                             }
                         }
 
-                        Divider(color = MaterialTheme.colorScheme.surfaceVariant)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
 
                         // Mode selectors format
                         Row(
@@ -657,7 +599,7 @@ fun SettingsScreen(
                             )
                         }
 
-                        Divider(color = MaterialTheme.colorScheme.surfaceVariant)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
 
                         Row(
                             modifier = Modifier
@@ -714,7 +656,7 @@ fun NotificationsScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Filled.ArrowBack, "back", tint = BluePrimary)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "back", tint = BluePrimary)
                     }
                     Text("System Alerts", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 }

@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.app.TimePickerDialog
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -9,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -16,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -33,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.TaskEntity
 import com.example.ui.AdManager
 import com.example.ui.BannerAd
+import com.example.ui.DateTimeUtils
 import com.example.ui.TaskFlowViewModel
 import com.example.ui.theme.*
 import kotlinx.coroutines.delay
@@ -141,7 +148,7 @@ fun HomeDashboardScreen(
                 StatsCard(
                     title = "Total Tasks",
                     count = totalCount,
-                    icon = Icons.Filled.Assignment,
+                    icon = Icons.AutoMirrored.Filled.Assignment,
                     color = BluePrimary,
                     modifier = Modifier.weight(1f)
                 )
@@ -426,8 +433,11 @@ fun TaskSimpleCard(
     onToggle: () -> Unit,
     onTap: () -> Unit
 ) {
+    val isCompleted = task.status == 1
+    val isAttended = task.status == 2
+    val displayTime = DateTimeUtils.formatTimeToAmPm(task.reminderTime)
     val checkboxColor by animateColorAsState(
-        targetValue = if (task.status == 1) CompleteGreen else BluePrimary,
+        targetValue = if (isCompleted) CompleteGreen else if (isOverdue || isAttended) OverdueRed else BluePrimary,
         label = "cb"
     )
 
@@ -457,7 +467,7 @@ fun TaskSimpleCard(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (task.status == 1) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                    imageVector = if (isCompleted) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
                     contentDescription = "Toggle Complete status",
                     tint = checkboxColor,
                     modifier = Modifier.size(20.dp)
@@ -471,8 +481,8 @@ fun TaskSimpleCard(
                     text = task.title,
                     style = MaterialTheme.typography.bodyLarge.copy(
                         fontWeight = FontWeight.Bold,
-                        color = if (task.status == 1) MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f) else MaterialTheme.colorScheme.onBackground,
-                        textDecoration = if (task.status == 1) TextDecoration.LineThrough else TextDecoration.None
+                        color = if (isCompleted) MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f) else MaterialTheme.colorScheme.onBackground,
+                        textDecoration = if (isCompleted) TextDecoration.LineThrough else TextDecoration.None
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -496,12 +506,30 @@ fun TaskSimpleCard(
                         )
                     }
 
+                    if (isOverdue || isAttended) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(OverdueRed.copy(alpha = 0.15f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = if (isAttended) "ATTENDED" else "OVERDUE",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = OverdueRed
+                            )
+                        }
+                    }
+
                     Spacer(modifier = Modifier.width(8.dp))
 
                     Text(
-                        text = "Due: ${task.dueDate}",
+                        text = "Due: ${task.dueDate} • $displayTime",
                         fontSize = 11.sp,
-                        color = if (isOverdue) OverdueRed else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f)
+                        fontWeight = if (isOverdue || isAttended) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (isOverdue || isAttended) OverdueRed else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f)
                     )
                 }
             }
@@ -541,6 +569,8 @@ fun TaskListScreen(
 
     val categories = listOf("All", "Work", "Personal", "Health", "Shopping", "Finance")
     val priorities = listOf("All", "High", "Medium", "Low")
+    val statuses = listOf("All", "Pending", "Overdue", "Completed")
+    val filterStatus by viewModel.filterStatus.collectAsState()
 
     Column(
         modifier = Modifier
@@ -586,6 +616,14 @@ fun TaskListScreen(
             )
         }
 
+        // Horizontal visual scrolls for Status filters
+        ScrollableFilterRow(
+            items = statuses,
+            selectedItem = filterStatus,
+            onSelected = { viewModel.setFilterStatus(it) },
+            labelText = "Status"
+        )
+
         // Horizontal visual scrolls for Category filters
         ScrollableFilterRow(
             items = categories,
@@ -628,7 +666,7 @@ fun TaskListScreen(
             }
         }
 
-        Divider(
+        HorizontalDivider(
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
             color = MaterialTheme.colorScheme.surfaceVariant
         )
@@ -757,6 +795,416 @@ fun ScrollableFilterRow(
 }
 
 // ==========================================
+// 5.5 AM / PM TIME SELECTOR COMPOSABLE (Direct Input + AM/PM Pickers)
+// ==========================================
+@Composable
+fun AmPmTimeSelector(
+    selectedTime: String,
+    onTimeChange: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val (initialHour, initialMinute, initialAmPm) = DateTimeUtils.getTimeAmPmComponents(selectedTime)
+
+    var hourStr by remember(selectedTime) { mutableStateOf(String.format(java.util.Locale.US, "%02d", initialHour)) }
+    var minuteStr by remember(selectedTime) { mutableStateOf(String.format(java.util.Locale.US, "%02d", initialMinute)) }
+    var amPm by remember(selectedTime) { mutableStateOf(initialAmPm.uppercase(java.util.Locale.US)) }
+
+    fun notifyChange(h: String, m: String, ap: String) {
+        val hInt = h.toIntOrNull() ?: 9
+        val clampedHour = when {
+            hInt < 1 -> 1
+            hInt > 12 -> 12
+            else -> hInt
+        }
+        val mInt = m.toIntOrNull() ?: 0
+        val clampedMin = when {
+            mInt < 0 -> 0
+            mInt > 59 -> 59
+            else -> mInt
+        }
+        val newTime = DateTimeUtils.buildTimeString(clampedHour, clampedMin, ap)
+        onTimeChange(newTime)
+    }
+
+    val displaySummary = DateTimeUtils.formatTimeToAmPm(selectedTime)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .padding(14.dp)
+    ) {
+        // Header with active time badge
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Filled.AccessTime,
+                    contentDescription = null,
+                    tint = BluePrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Event Time & AM/PM",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+
+            // Real-time Badge
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = BluePrimary
+            ) {
+                Text(
+                    text = displaySummary,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Direct Number Inputs & AM / PM Selection Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Hour Input Column
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = "HOUR (1-12)",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = hourStr,
+                        onValueChange = { input ->
+                            val filtered = input.filter { it.isDigit() }.take(2)
+                            hourStr = filtered
+                            if (filtered.isNotEmpty()) {
+                                notifyChange(filtered, minuteStr, amPm)
+                            }
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        textStyle = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            color = BluePrimary
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = BluePrimary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f),
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                
+                // Stepper Buttons (+ / -)
+                Row(
+                    modifier = Modifier.padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilledTonalIconButton(
+                        onClick = {
+                            val current = hourStr.toIntOrNull() ?: 9
+                            val prev = if (current <= 1) 12 else current - 1
+                            hourStr = String.format(java.util.Locale.US, "%02d", prev)
+                            notifyChange(hourStr, minuteStr, amPm)
+                        },
+                        modifier = Modifier.size(32.dp),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(Icons.Filled.Remove, contentDescription = "Decrease hour", modifier = Modifier.size(16.dp))
+                    }
+                    FilledTonalIconButton(
+                        onClick = {
+                            val current = hourStr.toIntOrNull() ?: 9
+                            val next = if (current >= 12) 1 else current + 1
+                            hourStr = String.format(java.util.Locale.US, "%02d", next)
+                            notifyChange(hourStr, minuteStr, amPm)
+                        },
+                        modifier = Modifier.size(32.dp),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "Increase hour", modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+
+            // Colon separator
+            Text(
+                text = ":",
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontWeight = FontWeight.Black,
+                    color = BluePrimary
+                ),
+                modifier = Modifier.padding(top = 8.dp)
+            )
+
+            // Minute Input Column
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = "MINUTE (00-59)",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = minuteStr,
+                        onValueChange = { input ->
+                            val filtered = input.filter { it.isDigit() }.take(2)
+                            minuteStr = filtered
+                            if (filtered.isNotEmpty()) {
+                                notifyChange(hourStr, filtered, amPm)
+                            }
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        textStyle = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            color = BluePrimary
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = BluePrimary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f),
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // Stepper Buttons (+ / -)
+                Row(
+                    modifier = Modifier.padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilledTonalIconButton(
+                        onClick = {
+                            val current = minuteStr.toIntOrNull() ?: 0
+                            val prev = if (current <= 0) 55 else ((current - 5) / 5) * 5
+                            val safePrev = if (prev < 0) 55 else prev
+                            minuteStr = String.format(java.util.Locale.US, "%02d", safePrev)
+                            notifyChange(hourStr, minuteStr, amPm)
+                        },
+                        modifier = Modifier.size(32.dp),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(Icons.Filled.Remove, contentDescription = "Decrease minute", modifier = Modifier.size(16.dp))
+                    }
+                    FilledTonalIconButton(
+                        onClick = {
+                            val current = minuteStr.toIntOrNull() ?: 0
+                            val next = if (current >= 55) 0 else ((current / 5) + 1) * 5
+                            val safeNext = if (next > 59) 0 else next
+                            minuteStr = String.format(java.util.Locale.US, "%02d", safeNext)
+                            notifyChange(hourStr, minuteStr, amPm)
+                        },
+                        modifier = Modifier.size(32.dp),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "Increase minute", modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+
+            // AM / PM Selector Column
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .weight(1.2f)
+                    .padding(top = 18.dp)
+            ) {
+                // AM Button
+                Button(
+                    onClick = {
+                        amPm = "AM"
+                        notifyChange(hourStr, minuteStr, "AM")
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (amPm == "AM") BluePrimary else MaterialTheme.colorScheme.surface,
+                        contentColor = if (amPm == "AM") Color.White else MaterialTheme.colorScheme.onBackground
+                    ),
+                    elevation = ButtonDefaults.buttonElevation(
+                        defaultElevation = if (amPm == "AM") 2.dp else 0.dp
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.WbSunny,
+                        contentDescription = "AM",
+                        modifier = Modifier.size(16.dp),
+                        tint = if (amPm == "AM") Color.White else UrgentOrange
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "AM",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
+
+                // PM Button
+                Button(
+                    onClick = {
+                        amPm = "PM"
+                        notifyChange(hourStr, minuteStr, "PM")
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (amPm == "PM") BluePrimary else MaterialTheme.colorScheme.surface,
+                        contentColor = if (amPm == "PM") Color.White else MaterialTheme.colorScheme.onBackground
+                    ),
+                    elevation = ButtonDefaults.buttonElevation(
+                        defaultElevation = if (amPm == "PM") 2.dp else 0.dp
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.NightlightRound,
+                        contentDescription = "PM",
+                        modifier = Modifier.size(16.dp),
+                        tint = if (amPm == "PM") Color.White else BlueSecondary
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "PM",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Open Radial / Analog Clock Picker Button
+        OutlinedButton(
+            onClick = {
+                val cal = java.util.Calendar.getInstance()
+                val currentH12 = hourStr.toIntOrNull() ?: 9
+                val currentMin = minuteStr.toIntOrNull() ?: 0
+                val currentH24 = if (amPm == "PM") {
+                    if (currentH12 == 12) 12 else currentH12 + 12
+                } else {
+                    if (currentH12 == 12) 0 else currentH12
+                }
+
+                TimePickerDialog(
+                    context,
+                    { _, hourOfDay, minuteOfHour ->
+                        val newAmPm = if (hourOfDay >= 12) "PM" else "AM"
+                        val newH12 = when {
+                            hourOfDay == 0 -> 12
+                            hourOfDay > 12 -> hourOfDay - 12
+                            else -> hourOfDay
+                        }
+                        hourStr = String.format(java.util.Locale.US, "%02d", newH12)
+                        minuteStr = String.format(java.util.Locale.US, "%02d", minuteOfHour)
+                        amPm = newAmPm
+                        notifyChange(hourStr, minuteStr, newAmPm)
+                    },
+                    currentH24,
+                    currentMin,
+                    false // 12-hour view with AM/PM
+                ).show()
+            },
+            modifier = Modifier.fillMaxWidth().height(38.dp),
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = BluePrimary
+            )
+        ) {
+            Icon(Icons.Filled.Schedule, contentDescription = "Clock Face", modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Open Clock Face Dialog", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Quick Preset Chips Row
+        Text(
+            text = "Quick Presets:",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            val presets = listOf(
+                "08:00 AM",
+                "09:00 AM",
+                "10:30 AM",
+                "12:00 PM",
+                "02:30 PM",
+                "05:00 PM",
+                "08:00 PM",
+                "10:00 PM"
+            )
+            items(presets) { preset ->
+                val isSelected = displaySummary.equals(preset, ignoreCase = true)
+                FilterChip(
+                    selected = isSelected,
+                    onClick = {
+                        val parsed = DateTimeUtils.getTimeAmPmComponents(preset)
+                        hourStr = String.format(java.util.Locale.US, "%02d", parsed.first)
+                        minuteStr = String.format(java.util.Locale.US, "%02d", parsed.second)
+                        amPm = parsed.third
+                        onTimeChange(preset)
+                    },
+                    label = { Text(preset, fontSize = 11.sp, fontWeight = FontWeight.Medium) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = BluePrimary,
+                        selectedLabelColor = Color.White
+                    )
+                )
+            }
+        }
+    }
+}
+
+// ==========================================
 // 6. ADD TASK SCREEN (with interactive parsed voice simulator!)
 // ==========================================
 @Composable
@@ -769,8 +1217,8 @@ fun AddTaskScreen(
     var description by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("Work") }
     var priority by remember { mutableStateOf("Medium") }
-    var dueDate by remember { mutableStateOf("2026-06-12") }
-    var reminderTime by remember { mutableStateOf("09:00") }
+    var dueDate by remember { mutableStateOf(DateTimeUtils.getTodayDateString()) }
+    var reminderTime by remember { mutableStateOf("09:00 AM") }
 
     var alertTone by remember { mutableStateOf("Default") }
     var alertVibrate by remember { mutableStateOf(true) }
@@ -823,8 +1271,8 @@ fun AddTaskScreen(
                         description = "Simulated spoken health checkup exercise"
                         category = "Health"
                         priority = "Medium"
-                        dueDate = "2026-06-10"
-                        reminderTime = "08:00"
+                        dueDate = DateTimeUtils.getTodayDateString()
+                        reminderTime = "08:00 AM"
                         showVoiceDialog = false
                         viewModel.addNotification("Voice task detected: \"Go to gym\" added successfully!")
                     }
@@ -941,34 +1389,40 @@ fun AddTaskScreen(
                 }
             }
 
-            // Quick Due date & Time representations
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Due Date", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    OutlinedTextField(
-                        value = dueDate,
-                        onValueChange = { dueDate = it },
-                        placeholder = { Text("YYYY-MM-DD") },
-                        singleLine = true,
-                        leadingIcon = { Icon(Icons.Filled.CalendarToday, "date") },
-                        modifier = Modifier.padding(top = 4.dp),
-                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = BluePrimary)
-                    )
-                }
-                Spacer(modifier = Modifier.width(16.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Reminder Time", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    OutlinedTextField(
-                        value = reminderTime,
-                        onValueChange = { reminderTime = it },
-                        placeholder = { Text("HH:MM") },
-                        singleLine = true,
-                        leadingIcon = { Icon(Icons.Filled.AccessTime, "time") },
-                        modifier = Modifier.padding(top = 4.dp),
-                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = BluePrimary)
+            // Due Date
+            Text("Due Date (YYYY-MM-DD)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            OutlinedTextField(
+                value = dueDate,
+                onValueChange = { dueDate = it },
+                placeholder = { Text("YYYY-MM-DD") },
+                singleLine = true,
+                leadingIcon = { Icon(Icons.Filled.CalendarToday, "date") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 8.dp),
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = BluePrimary)
+            )
+
+            // Quick Date Presets
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
+            ) {
+                val todayStr = DateTimeUtils.getTodayDateString()
+                items(listOf("Today" to todayStr, "Tomorrow" to "2026-06-11", "Next Week" to "2026-06-17")) { (label, dateVal) ->
+                    FilterChip(
+                        selected = dueDate == dateVal,
+                        onClick = { dueDate = dateVal },
+                        label = { Text(label, fontSize = 11.sp) }
                     )
                 }
             }
+
+            // AM/PM Reminder Time Selector
+            AmPmTimeSelector(
+                selectedTime = reminderTime,
+                onTimeChange = { reminderTime = it }
+            )
 
             Spacer(modifier = Modifier.height(20.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
@@ -1050,7 +1504,7 @@ fun AddTaskScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(imageVector = Icons.Filled.VolumeOff, contentDescription = "silence", tint = BluePrimary)
+                    Icon(imageVector = Icons.AutoMirrored.Filled.VolumeOff, contentDescription = "silence", tint = BluePrimary)
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
                         Text("Mute Ringing Sound", fontSize = 14.sp, fontWeight = FontWeight.Medium)
@@ -1202,7 +1656,7 @@ fun TaskDetailsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.Filled.ArrowBack, "Back icon", tint = BluePrimary)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back icon", tint = BluePrimary)
                 }
                 Text("Task details", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 IconButton(onClick = { task?.let { onNavigateEdit(it.id) } }) {
@@ -1217,8 +1671,8 @@ fun TaskDetailsScreen(
                 }
             } else {
                 val isOverdue = viewModel.isTaskOverdue(t)
-                val statusText = if (t.status == 1) "Completed" else if (isOverdue) "Overdue" else "Pending"
-                val statusColor = if (t.status == 1) CompleteGreen else if (isOverdue) OverdueRed else BlueSecondary
+                val statusText = if (t.status == 1) "Completed" else if (t.status == 2) "Attended / Overdue" else if (isOverdue) "Overdue" else "Pending"
+                val statusColor = if (t.status == 1) CompleteGreen else if (t.status == 2 || isOverdue) OverdueRed else BlueSecondary
 
                 Column(
                     modifier = Modifier
@@ -1318,11 +1772,37 @@ fun TaskDetailsScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Reminder", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
-                            Text(t.reminderTime, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
+                            Text(DateTimeUtils.formatTimeToAmPm(t.reminderTime), fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(40.dp))
+                    Spacer(modifier = Modifier.height(28.dp))
+
+                    // Attend Event Action (Move to Overdue)
+                    if (t.status == 0) {
+                        Button(
+                            onClick = {
+                                viewModel.attendTask(t)
+                                coroutineScope.launch {
+                                    delay(200)
+                                    task = viewModel.getTaskById(taskId)
+                                }
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = OverdueRed,
+                                contentColor = Color.White
+                            )
+                        ) {
+                            Icon(Icons.Filled.Schedule, contentDescription = "Attend", modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Attend Event (Move to Overdue)", fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
 
                     // Buttons
                     Row(
@@ -1567,33 +2047,40 @@ fun EditTaskScreen(
                     }
                 }
 
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Due Date", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        OutlinedTextField(
-                            value = dueDate,
-                            onValueChange = { dueDate = it },
-                            placeholder = { Text("YYYY-MM-DD") },
-                            singleLine = true,
-                            leadingIcon = { Icon(Icons.Filled.CalendarToday, "date") },
-                            modifier = Modifier.padding(top = 4.dp),
-                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = BluePrimary)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Reminder Time", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        OutlinedTextField(
-                            value = reminderTime,
-                            onValueChange = { reminderTime = it },
-                            placeholder = { Text("HH:MM") },
-                            singleLine = true,
-                            leadingIcon = { Icon(Icons.Filled.AccessTime, "time") },
-                            modifier = Modifier.padding(top = 4.dp),
-                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = BluePrimary)
+                // Due Date
+                Text("Due Date (YYYY-MM-DD)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(
+                    value = dueDate,
+                    onValueChange = { dueDate = it },
+                    placeholder = { Text("YYYY-MM-DD") },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Filled.CalendarToday, "date") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 8.dp),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = BluePrimary)
+                )
+
+                // Quick Date Presets
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
+                ) {
+                    val todayStr = DateTimeUtils.getTodayDateString()
+                    items(listOf("Today" to todayStr, "Tomorrow" to "2026-06-11", "Next Week" to "2026-06-17")) { (label, dateVal) ->
+                        FilterChip(
+                            selected = dueDate == dateVal,
+                            onClick = { dueDate = dateVal },
+                            label = { Text(label, fontSize = 11.sp) }
                         )
                     }
                 }
+
+                // AM/PM Reminder Time Selector
+                AmPmTimeSelector(
+                    selectedTime = reminderTime,
+                    onTimeChange = { reminderTime = it }
+                )
 
                 Spacer(modifier = Modifier.height(20.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
@@ -1675,7 +2162,7 @@ fun EditTaskScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(imageVector = Icons.Filled.VolumeOff, contentDescription = "silence", tint = BluePrimary)
+                        Icon(imageVector = Icons.AutoMirrored.Filled.VolumeOff, contentDescription = "silence", tint = BluePrimary)
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text("Mute Ringing Sound", fontSize = 14.sp, fontWeight = FontWeight.Medium)

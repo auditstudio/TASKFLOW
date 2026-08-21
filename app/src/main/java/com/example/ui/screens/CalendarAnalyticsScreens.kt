@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -322,14 +323,14 @@ fun AnalyticsScreen(viewModel: TaskFlowViewModel) {
                             style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Black)
                         )
                         Icon(
-                            imageVector = Icons.Filled.TrendingUp,
+                            imageVector = Icons.AutoMirrored.Filled.TrendingUp,
                             contentDescription = "Trending",
                             tint = Color.White,
                             modifier = Modifier.size(36.dp)
                         )
                     }
                     LinearProgressIndicator(
-                        progress = completionRate.toFloat() / 100f,
+                        progress = { completionRate.toFloat() / 100f },
                         color = Color.White,
                         trackColor = Color.White.copy(alpha = 0.2f),
                         modifier = Modifier

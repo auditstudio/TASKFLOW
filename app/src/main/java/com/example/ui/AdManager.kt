@@ -9,6 +9,7 @@ import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.FullScreenContentCallback
 import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.MobileAds
+import com.google.android.gms.ads.RequestConfiguration
 import com.google.android.gms.ads.interstitial.InterstitialAd
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
 import com.google.android.gms.ads.rewarded.RewardedAd
@@ -36,11 +37,14 @@ object AdManager {
 
     fun initialize(context: Context) {
         try {
+            val requestConfig = RequestConfiguration.Builder()
+                .setTestDeviceIds(listOf(AdRequest.DEVICE_ID_EMULATOR))
+                .build()
+            MobileAds.setRequestConfiguration(requestConfig)
+
             MobileAds.initialize(context) { status ->
                 Log.d(TAG, "AdMob Initialized: $status")
             }
-            loadInterstitial(context)
-            loadRewarded(context)
         } catch (e: Exception) {
             Log.e(TAG, "Error initializing MobileAds", e)
         }
@@ -168,6 +172,9 @@ fun BannerAd(modifier: Modifier = Modifier) {
                 adUnitId = AdManager.TEST_BANNER_ID
                 loadAd(AdRequest.Builder().build())
             }
+        },
+        onRelease = { adView ->
+            adView.destroy()
         }
     )
 }
